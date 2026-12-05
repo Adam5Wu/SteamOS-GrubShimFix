@@ -1,0 +1,93 @@
+name: Monitor Upstream SteamOS GRUB
+
+on:
+  schedule:
+    # Weekly on Mondays at 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream:
+    name: Check SteamOS holo-main GRUB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure zstd is installed
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+
+      - name: Inspect latest SteamOS GRUB package
+        id: check
+        run: bash scripts/check-steamos-upstream.sh
+
+      - name: Write monitor summary
+        run: |
+          {
+            echo "## SteamOS GRUB Upstream Check"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| Pinned version | \`${{ steps.check.outputs.pinned_version }}\` |"
+            echo "| Latest holo-main version | \`${{ steps.check.outputs.latest_version }}\` |"
+            echo "| Newer version available | \`${{ steps.check.outputs.has_update }}\` |"
+            echo "| Upstream includes shim fix (\`089d0567\`) | \`${{ steps.check.outputs.upstream_fixed }}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Open issue if Valve updated GRUB or shipped the fix
+        if: steps.check.outputs.has_update == 'true' || steps.check.outputs.upstream_fixed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_VER: ${{ steps.check.outputs.pinned_version }}
+          LATEST_VER: ${{ steps.check.outputs.latest_version }}
+          LATEST_SRC_URL: ${{ steps.check.outputs.latest_src_url }}
+          UPSTREAM_FIXED: ${{ steps.check.outputs.upstream_fixed }}
+        run: |
+          LABEL="upstream-update"
+          gh label create "${LABEL}" \
+            --description "Upstream SteamOS GRUB package update or fix notification" \
+            --color "0e8a16" 2>/dev/null || true
+
+          if [[ "${UPSTREAM_FIXED}" == "true" ]]; then
+            TITLE="[Upstream Fixed] SteamOS grub ${LATEST_VER} now includes shim validation-disabled fix"
+          else
+            TITLE="[Upstream Update] SteamOS holo-main updated grub to ${LATEST_VER} (still missing shim fix)"
+          fi
+
+          EXISTING="$(gh issue list --state open --label "${LABEL}" --search "${LATEST_VER} in:title" --json number --jq 'length')"
+          if [[ "${EXISTING}" != "0" ]]; then
+            echo "An open issue for ${LATEST_VER} already exists; skipping duplicate."
+            exit 0
+          fi
+
+          cat > issue-body.md <<EOF
+          Automated weekly check of Valve's \`holo-main\` mirror detected a change:
+
+          - **Pinned version in repo:** \`${PINNED_VER}\`
+          - **Latest Valve \`holo-main\` version:** \`${LATEST_VER}\`
+          - **Upstream fix (\`grub_efi_get_secureboot_real\`) present in Valve binary:** \`${UPSTREAM_FIXED}\`
+          - **Source archive URL:** ${LATEST_SRC_URL}
+
+          ### Next Steps
+          EOF
+
+          if [[ "${UPSTREAM_FIXED}" == "true" ]]; then
+            cat >> issue-body.md <<'EOF'
+          Valve's official SteamOS GRUB binary now includes the upstream shim validation-disabled fix (`089d0567` / GRUB 2.16+). Once this rolls out to your SteamOS channel, this workaround repository may no longer be needed.
+          EOF
+          else
+            cat >> issue-body.md <<'EOF'
+          Valve bumped GRUB in `holo-main`, but `kernel.img` still lacks `grub_efi_get_secureboot_real`. Update `config/steamos-grub.env` with the new version URL & SHA256 if you want to cut a refreshed release.
+          EOF
+          fi
+
+          gh issue create --title "${TITLE}" --label "${LABEL}" --body-file issue-body.md
