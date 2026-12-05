@@ -106,14 +106,17 @@ pkgbuild_path = os.path.join(pkg_dir, "PKGBUILD")
 with open(pkgbuild_path, "r", encoding="utf-8") as f:
     text = f.read()
 
-# 1. Update pkgrel
+# 1. Tag GRUB's PACKAGE_VERSION (leaving pkgrel strictly numeric for makepkg)
 if suffix:
-    m = re.search(r"^(pkgrel=)(['\"]?)([^'\"\s]+)\2\s*$", text, re.MULTILINE)
-    if not m:
-        raise SystemExit("ERROR: Could not locate pkgrel= in PKGBUILD")
-    new_pkgrel = f"{m.group(3)}.{suffix}"
-    text = text[:m.start()] + f"{m.group(1)}{new_pkgrel}" + text[m.end():]
-    print(f"    Updated pkgrel -> {new_pkgrel}")
+    pv_pat = re.compile(r'PACKAGE_VERSION="\$\{epoch\}:\$\{pkgver\}-\$\{pkgrel\}"')
+    text, n_pv = pv_pat.subn(
+        f'PACKAGE_VERSION="${{epoch}}:${{pkgver}}-${{pkgrel}}.{suffix}"',
+        text,
+        count=1,
+    )
+    if n_pv != 1:
+        raise SystemExit("ERROR: Could not locate PACKAGE_VERSION= in PKGBUILD")
+    print(f"    Updated PACKAGE_VERSION suffix -> .{suffix}")
 
 # 2. Rewrite upstream git URLs to bundled local mirrors (offline + reproducible)
 grub_bare = os.path.join(pkg_dir, "_bundled_grub.git")
@@ -179,7 +182,8 @@ echo "==> Validating patched PKGBUILD syntax and checksum array alignment..."
   bash -n PKGBUILD
   # shellcheck disable=SC1091
   source PKGBUILD
-  echo "    Full PACKAGE_VERSION: ${epoch}:${pkgver}-${pkgrel}"
+  echo "    PKGBUILD pkgver  : ${epoch}:${pkgver}-${pkgrel}"
+  echo "    PACKAGE_VERSION  : ${epoch}:${pkgver}-${pkgrel}${SHIMFIX_PKGREL_SUFFIX:+.${SHIMFIX_PKGREL_SUFFIX}}"
   echo "    source entries: ${#source[@]}, b2sums entries: ${#b2sums[@]}"
   if [[ "${#source[@]}" -ne "${#b2sums[@]}" ]]; then
     echo "ERROR: source/b2sums length mismatch!" >&2
@@ -187,7 +191,7 @@ echo "==> Validating patched PKGBUILD syntax and checksum array alignment..."
   fi
 )
 
-FULL_PKGVER="$(bash -c "cd '${PKG_DIR}' && source PKGBUILD && echo \"\${epoch}:\${pkgver}-\${pkgrel}\"")"
+FULL_PKGVER="$(bash -c "cd '${PKG_DIR}' && source PKGBUILD && echo \"\${epoch}:\${pkgver}-\${pkgrel}${SHIMFIX_PKGREL_SUFFIX:+.${SHIMFIX_PKGREL_SUFFIX}}\"")"
 
 echo "==> Running makepkg to build patched SteamOS GRUB (x86_64-efi)..."
 (
