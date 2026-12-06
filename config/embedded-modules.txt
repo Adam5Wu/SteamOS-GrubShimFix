@@ -1,0 +1,88 @@
+# Modules embedded directly into standalone grubx64.efi.
+# In GRUB (grub_dl_load), any embedded module satisfies `insmod <name>` in memory
+# without touching $prefix/x86_64-efi/*.mod, avoiding ABI mismatches against
+# SteamOS's stock /boot/grub/x86_64-efi/ modules.
+#
+# Core bootstrap & SteamOS early-config modules
+normal
+memdisk
+tar
+configfile
+search
+search_fs_uuid
+search_part_uuid
+search_label
+search_fs_file
+test
+echo
+sleep
+true
+eval
+read
+probe
+regexp
+tr
+extcmd
+minicmd
+ls
+cat
+help
+loadenv
+
+# SteamOS stage-II bootloader module
+steamenv
+
+# Partition maps & filesystems
+part_gpt
+part_msdos
+ext2
+btrfs
+fat
+exfat
+ntfs
+xfs
+squash4
+iso9660
+loopback
+
+# Kernel, decompression, EFI & boot control
+linux
+gzio
+xzio
+zstdio
+lzopio
+boot
+chain
+efifwsetup
+reboot
+halt
+bli
+tpm
+lsefi
+lsefimmap
+lsefisystab
+
+# Video, console, fonts, themes & input (note: SteamOS disables efi_uga)
+all_video
+efi_gop
+video
+video_fb
+video_colors
+video_bochs
+video_cirrus
+font
+gfxterm
+gfxterm_background
+gfxmenu
+bitmap
+bitmap_scale
+png
+jpeg
+tga
+gettext
+terminal
+terminfo
+keystatus
+efitextmode
+at_keyboard
+usb_keyboard

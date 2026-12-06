@@ -1,0 +1,199 @@
+name: Build SteamOS Patched GRUB
+
+on:
+  push:
+    branches:
+      - dev
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+    inputs:
+      steamos_src_url:
+        description: 'Optional override for Valve SteamOS grub .src.tar.gz URL'
+        required: false
+        default: ''
+      steamos_src_sha256:
+        description: 'Optional override for expected SHA256 (or SKIP)'
+        required: false
+        default: ''
+      pkgrel_suffix:
+        description: 'Optional override for pkgrel suffix (default from config/steamos-grub.env)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build & Verify grubx64.efi + Modules
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Arch Linux build & verification dependencies
+        run: |
+          pacman -Sy --noconfirm archlinux-keyring
+          pacman -Su --noconfirm
+          pacman -S --noconfirm --needed \
+            autogen \
+            autoconf-archive \
+            binutils \
+            curl \
+            device-mapper \
+            file \
+            freetype2 \
+            fuse3 \
+            gettext \
+            git \
+            help2man \
+            python \
+            rsync \
+            texinfo \
+            ttf-dejavu \
+            wget \
+            xz
+
+      - name: Create non-root builder user and staging directories
+        run: |
+          id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+          mkdir -p /tmp/steamos-grub-build /tmp/steamos-grub-dist
+          chown -R builder:builder /tmp/steamos-grub-build /tmp/steamos-grub-dist
+
+      - name: Build patched SteamOS GRUB (grubx64.efi + x86_64-efi modules)
+        env:
+          OVR_SRC_URL: ${{ github.event.inputs.steamos_src_url }}
+          OVR_SRC_SHA256: ${{ github.event.inputs.steamos_src_sha256 }}
+          OVR_PKGREL_SUFFIX: ${{ github.event.inputs.pkgrel_suffix }}
+        run: |
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            WORK_DIR=/tmp/steamos-grub-build \
+            OUT_DIR=/tmp/steamos-grub-dist \
+            STEAMOS_GRUB_SRC_URL="${OVR_SRC_URL}" \
+            STEAMOS_GRUB_SRC_SHA256="${OVR_SRC_SHA256}" \
+            SHIMFIX_PKGREL_SUFFIX="${OVR_PKGREL_SUFFIX}" \
+            bash "${GITHUB_WORKSPACE}/scripts/build-grub.sh"
+
+      - name: Verify built artifacts
+        run: |
+          bash "${GITHUB_WORKSPACE}/scripts/verify-artifacts.sh" /tmp/steamos-grub-dist
+
+      - name: Stage dist artifacts into workspace
+        run: |
+          rm -rf "${GITHUB_WORKSPACE}/dist"
+          cp -a /tmp/steamos-grub-dist "${GITHUB_WORKSPACE}/dist"
+
+      - name: Write workflow summary
+        run: |
+          {
+            echo "## SteamOS-GrubShimFix Build Summary"
+            echo ""
+            echo '```text'
+            cat "${GITHUB_WORKSPACE}/dist/BUILD_MANIFEST.txt"
+            echo '```'
+            echo ""
+            echo "### Artifacts & SHA256SUMS"
+            echo '```text'
+            ls -lh "${GITHUB_WORKSPACE}/dist/"
+            echo ""
+            cat "${GITHUB_WORKSPACE}/dist/SHA256SUMS"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: steamos-grub-shimfix
+          path: |
+            dist/grubx64.efi
+            dist/grub-x86_64-efi-modules.tar.gz
+            dist/SHA256SUMS
+            dist/BUILD_MANIFEST.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: steamos-grub-shimfix
+          path: dist
+
+      - name: Re-verify SHA256SUMS before publishing
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## SteamOS Patched GRUB (`grubx64.efi` + `x86_64-efi` modules incl. `steamenv.mod`)
+
+          Backports upstream GNU GRUB commit [`089d0567`](https://gitlab.freedesktop.org/gnu-grub/grub/-/commit/089d0567cee02464268cfc1c29830ab12dd17e68) ([MR !16](https://gitlab.freedesktop.org/gnu-grub/grub/-/merge_requests/16), *"efi/sb: Fix boot failure when shim validation is disabled"*) onto Valve's SteamOS GRUB 2.14 package so `grubx64.efi` boots SteamOS kernels cleanly when chainloaded from `shimx64.efi` in MOK validation-disabled mode (`MokSBState = 1`) on Secure Boot-enabled systems.
+
+          ### Included Assets
+          - **`grubx64.efi`** — Self-contained, UUID-free drop-in replacement for `/efi/EFI/steamos/grubx64.efi` with `steamenv` and all SteamOS boot/UI modules embedded (`prefix=$cmdpath`, loads `$cmdpath/grub.cfg`) plus valid SBAT metadata.
+          - **`grub-x86_64-efi-modules.tar.gz`** — Full matching `x86_64-efi/*.mod` directory (including `steamenv.mod`, `linux.mod`, `search_part_uuid.mod`) and `fonts/unicode.pf2` if extra external modules or fonts are needed.
+          - **`SHA256SUMS`** & **`BUILD_MANIFEST.txt`** — Checksums and full build provenance.
+
+          ### Quick Drop-in Install
+          1. Back up your existing `/efi/EFI/steamos/grubx64.efi`.
+          2. Copy `grubx64.efi` over `/efi/EFI/steamos/grubx64.efi` (no `steamos-readonly disable` or `pacman` needed).
+          3. *(Optional)* Extract `grub-x86_64-efi-modules.tar.gz` into `/efi/EFI/steamos/` if you need extra non-embedded modules or `fonts/unicode.pf2`.
+
+          ### Build Manifest
+          ```text
+          EOF
+          cat dist/BUILD_MANIFEST.txt >> release-notes.md
+          echo '```' >> release-notes.md
+          echo "" >> release-notes.md
+          echo "### SHA256SUMS" >> release-notes.md
+          echo '```text' >> release-notes.md
+          cat dist/SHA256SUMS >> release-notes.md
+          echo '```' >> release-notes.md
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" --notes-file release-notes.md
+            gh release upload "${TAG_NAME}" --clobber \
+              dist/grubx64.efi \
+              dist/grub-x86_64-efi-modules.tar.gz \
+              dist/SHA256SUMS \
+              dist/BUILD_MANIFEST.txt
+          else
+            gh release create "${TAG_NAME}" \
+              --verify-tag \
+              --title "${TAG_NAME}" \
+              --notes-file release-notes.md \
+              dist/grubx64.efi \
+              dist/grub-x86_64-efi-modules.tar.gz \
+              dist/SHA256SUMS \
+              dist/BUILD_MANIFEST.txt
+          fi
