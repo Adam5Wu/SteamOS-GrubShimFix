@@ -15,19 +15,24 @@ MIRROR_BIN_URL="https://steamdeck-packages.steamos.cloud/archlinux-mirror/${STEA
 MIRROR_SRC_URL="https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/${STEAMOS_REPO_BRANCH}/"
 PINNED_VER="${STEAMOS_GRUB_EPOCH}:${STEAMOS_GRUB_PKGVER}-${STEAMOS_GRUB_PKGREL}"
 
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
 echo "==> Checking ${MIRROR_BIN_URL}"
 echo "    Pinned version: ${PINNED_VER}"
 
-HTML="$(curl -fsSL --retry 3 --retry-delay 5 "${MIRROR_BIN_URL}")"
+INDEX_HTML="${TMP_DIR}/index.html"
+curl -fsSL --retry 3 --retry-delay 5 -o "${INDEX_HTML}" "${MIRROR_BIN_URL}"
 
 # Extract grub binary package filenames (excluding grub-debug and .sig)
 LATEST_PKG="$(
-  python3 - "${HTML}" <<'PYEOF'
+  python3 - "${INDEX_HTML}" <<'PYEOF'
 import re
 import sys
 import urllib.parse
 
-html = sys.argv[1]
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    html = f.read()
 matches = re.findall(r'href="(grub-[^"]+-x86_64\.pkg\.tar\.zst)"', html)
 candidates = []
 for raw in matches:
@@ -55,9 +60,6 @@ PYEOF
 
 IFS=$'\t' read -r LATEST_VER LATEST_HREF LATEST_NAME <<< "${LATEST_PKG}"
 echo "    Latest version: ${LATEST_VER} (${LATEST_NAME})"
-
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
 
 echo "==> Downloading ${LATEST_NAME} to inspect kernel.img..."
 curl -fsSL --retry 3 --retry-delay 5 \
