@@ -160,7 +160,7 @@ jobs:
           Backports upstream GNU GRUB commit [`089d0567`](https://gitlab.freedesktop.org/gnu-grub/grub/-/commit/089d0567cee02464268cfc1c29830ab12dd17e68) ([MR !16](https://gitlab.freedesktop.org/gnu-grub/grub/-/merge_requests/16), *"efi/sb: Fix boot failure when shim validation is disabled"*) onto Valve's SteamOS GRUB 2.14 package so `grubx64.efi` boots SteamOS kernels cleanly when chainloaded from `shimx64.efi` in MOK validation-disabled mode (`MokSBState = 1`) on Secure Boot-enabled systems.
 
           ### Included Assets
-          - **`grubx64.efi`** — Self-contained, UUID-free drop-in replacement for `/efi/EFI/steamos/grubx64.efi` with `steamenv` and all SteamOS boot/UI modules embedded (`prefix=$cmdpath`, loads `$cmdpath/grub.cfg`) plus valid SBAT metadata.
+          - **`grubx64.efi`** — Self-contained, UUID-free drop-in replacement for `/efi/EFI/steamos/grubx64.efi` with `steamenv`, all SteamOS boot/UI modules, and `(memdisk)/fonts/unicode.pf2` embedded (`prefix=$cmdpath`, loads `$cmdpath/grub.cfg`) plus valid SBAT metadata.
           - **`grub-x86_64-efi-modules.tar.gz`** — Full matching `x86_64-efi/*.mod` directory (including `steamenv.mod`, `linux.mod`, `search_part_uuid.mod`) and `fonts/unicode.pf2` if extra external modules or fonts are needed.
           - **`SHA256SUMS`** & **`BUILD_MANIFEST.txt`** — Checksums and full build provenance.
 
