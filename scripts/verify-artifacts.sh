@@ -33,7 +33,7 @@ pass "SHA256SUMS validated"
 # 2. Verify grubx64.efi size & PE32+ EFI application header
 EFI_SIZE="$(stat -c '%s' "${EFI_BIN}")"
 echo "    grubx64.efi size: ${EFI_SIZE} bytes"
-(( EFI_SIZE > 200000 )) || fail "grubx64.efi unexpectedly small (${EFI_SIZE} bytes)"
+(( EFI_SIZE > 2000000 )) || fail "grubx64.efi unexpectedly small (${EFI_SIZE} bytes)"
 (( EFI_SIZE < 8388608 )) || fail "grubx64.efi unexpectedly large (${EFI_SIZE} bytes)"
 
 FILE_DESC="$(file -b "${EFI_BIN}")"
@@ -90,6 +90,55 @@ for req in \
   [[ -f "${SBAT_TMP}/${req}" ]] || fail "Modules tarball missing ${req}"
 done
 pass "Core files present in grub-x86_64-efi-modules.tar.gz"
+
+# Verify embedded memdisk tar inside grubx64.efi contains exact grub.cfg and fonts/unicode.pf2
+python3 - "${EFI_BIN}" "${REPO_ROOT}/config/early-grub.cfg" "${SBAT_TMP}/fonts/unicode.pf2" <<'PYEOF'
+import io
+import sys
+import tarfile
+
+efi_path, expected_cfg_path, expected_font_path = sys.argv[1:4]
+with open(efi_path, "rb") as f:
+    efi = f.read()
+
+# Locate embedded ustar memdisk beginning with grub.cfg
+needle = b"grub.cfg\x00"
+start = 0
+tar_offset = None
+while True:
+    idx = efi.find(needle, start)
+    if idx == -1:
+        break
+    if idx + 263 <= len(efi) and efi[idx + 257 : idx + 263] == b"ustar\x00":
+        tar_offset = idx
+        break
+    start = idx + 1
+
+if tar_offset is None:
+    raise SystemExit("VERIFY FAIL: Could not locate embedded ustar memdisk in grubx64.efi")
+
+with tarfile.open(fileobj=io.BytesIO(efi[tar_offset:]), mode="r:") as tf:
+    names = tf.getnames()
+    if names != ["grub.cfg", "fonts/unicode.pf2"]:
+        raise SystemExit(f"VERIFY FAIL: Unexpected memdisk entries: {names}")
+    cfg_data = tf.extractfile("grub.cfg").read()
+    font_data = tf.extractfile("fonts/unicode.pf2").read()
+
+with open(expected_cfg_path, "rb") as f:
+    if cfg_data != f.read():
+        raise SystemExit("VERIFY FAIL: Embedded memdisk grub.cfg mismatch")
+
+with open(expected_font_path, "rb") as f:
+    expected_font = f.read()
+
+if not font_data.startswith(b"FILE") or b"PFF2" not in font_data[:16]:
+    raise SystemExit("VERIFY FAIL: Embedded fonts/unicode.pf2 missing PFF2 magic")
+if font_data != expected_font:
+    raise SystemExit("VERIFY FAIL: Embedded fonts/unicode.pf2 does not match built unicode.pf2")
+
+print(f"    Embedded memdisk verified at offset {tar_offset}: {names} (unicode.pf2={len(font_data)} bytes)")
+PYEOF
+pass "Embedded memdisk grub.cfg and fonts/unicode.pf2 verified byte-for-byte"
 
 # Verify every listed embedded module also exists in the tarball
 mapfile -t EMBED_MODULES < <(grep -vE '^\s*(#|$)' "${REPO_ROOT}/config/embedded-modules.txt")

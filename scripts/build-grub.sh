@@ -206,7 +206,7 @@ GRUB_MKIMAGE="${PKG_ROOT}/usr/lib/grub/grub-mkimage"
 MOD_DIR="${PKG_ROOT}/usr/lib/grub/x86_64-efi"
 FONT_FILE="${PKG_ROOT}/usr/share/grub/unicode.pf2"
 
-for req in "${GRUB_MKIMAGE}" "${MOD_DIR}/kernel.img" "${MOD_DIR}/steamenv.mod" "${MOD_DIR}/linux.mod"; do
+for req in "${GRUB_MKIMAGE}" "${MOD_DIR}/kernel.img" "${MOD_DIR}/steamenv.mod" "${MOD_DIR}/linux.mod" "${FONT_FILE}"; do
   if [[ ! -e "${req}" ]]; then
     echo "ERROR: Expected build output missing: ${req}" >&2
     exit 1
@@ -227,13 +227,15 @@ for mod in "${EMBED_MODULES[@]}"; do
 done
 echo "    Verified ${#EMBED_MODULES[@]} embedded modules present."
 
-echo "==> Packing early-grub.cfg into memdisk..."
+echo "==> Packing early-grub.cfg and fonts/unicode.pf2 into memdisk..."
 MEMDISK_DIR="${WORK_DIR}/memdisk"
-mkdir -p "${MEMDISK_DIR}"
+mkdir -p "${MEMDISK_DIR}/fonts"
 cp "${REPO_ROOT}/config/early-grub.cfg" "${MEMDISK_DIR}/grub.cfg"
+cp "${FONT_FILE}" "${MEMDISK_DIR}/fonts/unicode.pf2"
 MEMDISK_TAR="${WORK_DIR}/grub-memdisk.tar"
+# Keep grub.cfg first so GRUB finds (memdisk)/grub.cfg at tar block 0.
 tar --format=ustar --owner=0 --group=0 --numeric-owner \
-  -cf "${MEMDISK_TAR}" -C "${MEMDISK_DIR}" grub.cfg
+  -cf "${MEMDISK_TAR}" -C "${MEMDISK_DIR}" grub.cfg fonts/unicode.pf2
 
 RENDERED_SBAT="${WORK_DIR}/sbat.csv"
 sed -e "s|%PKGVER%|${FULL_PKGVER}|g" "${REPO_ROOT}/config/sbat.csv" > "${RENDERED_SBAT}"
@@ -273,6 +275,7 @@ echo "==> Writing BUILD_MANIFEST.txt and SHA256SUMS..."
   echo "UPSTREAM_FIX_COMMIT   : 089d0567cee02464268cfc1c29830ab12dd17e68"
   echo "UPSTREAM_FIX_MR       : https://gitlab.freedesktop.org/gnu-grub/grub/-/merge_requests/16"
   echo "EMBEDDED_MODULE_COUNT : ${#EMBED_MODULES[@]}"
+  echo "EMBEDDED_FONT         : (memdisk)/fonts/unicode.pf2 ($(stat -c '%s' "${FONT_FILE}") bytes)"
   echo "BUILD_DATE_UTC        : $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   echo ""
   echo "SBAT Metadata:"

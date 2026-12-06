@@ -14,7 +14,7 @@ Each GitHub Release publishes:
 
 1. **`grubx64.efi`** — Self-contained, UUID-free drop-in replacement for `/efi/EFI/steamos/grubx64.efi`:
    * Embeds `steamenv` and all SteamOS boot/UI modules (see [`config/embedded-modules.txt`](config/embedded-modules.txt)) so `insmod steamenv`, `insmod linux`, `insmod gzio`, etc. are satisfied directly from memory — avoiding ABI mismatches against SteamOS's stock `/boot/grub/x86_64-efi/linux.mod` (commit `089d0567` replaces the exported kernel symbol `grub_efi_get_secureboot` with `grub_efi_get_secureboot_real`).
-   * Uses a minimal memdisk early config ([`config/early-grub.cfg`](config/early-grub.cfg)) that sets `prefix=$cmdpath` and loads `$cmdpath/grub.cfg` — no hardcoded root partition UUID required.
+   * Uses a minimal memdisk early config ([`config/early-grub.cfg`](config/early-grub.cfg)) that sets `prefix=$cmdpath` and loads `$cmdpath/grub.cfg` — no hardcoded root partition UUID required — and bundles `fonts/unicode.pf2` inside `(memdisk)/fonts/unicode.pf2` so `loadfont unicode` works cleanly with zero missing-font warnings on single-file installs.
    * Embeds valid SBAT metadata (`sbat,1`, `grub,6`, `grub.steamos-shimfix,1`).
 2. **`grub-x86_64-efi-modules.tar.gz`** — Full matching `x86_64-efi/` modules directory (including `steamenv.mod`, `linux.mod`, `search_part_uuid.mod`, `kernel.img`, `moddep.lst`) plus `fonts/unicode.pf2`, in case you need extra non-embedded modules or fonts alongside `grubx64.efi`.
 3. **`SHA256SUMS`** & **`BUILD_MANIFEST.txt`** — Checksums and provenance metadata.
@@ -34,7 +34,7 @@ No rootfs unlock (`steamos-readonly disable`) or `pacman` replacement is require
    sudo cp grubx64.efi /efi/EFI/steamos/grubx64.efi
    ```
    *(If SteamOS cannot currently boot, you can perform this file copy from Windows, another Linux OS, or a recovery USB by mounting the SteamOS `efi-A` / `efi-B` FAT partition.)*
-4. *(Optional)* If your `grub.cfg` loads additional modules not in [`config/embedded-modules.txt`](config/embedded-modules.txt) or needs `$prefix/fonts/unicode.pf2`:
+4. *(Optional)* If your `grub.cfg` loads additional modules not in [`config/embedded-modules.txt`](config/embedded-modules.txt):
    ```bash
    sudo tar -xzf grub-x86_64-efi-modules.tar.gz -C /efi/EFI/steamos/
    ```
